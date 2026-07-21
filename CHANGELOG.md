@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+### Compatibility with pi 0.81+ (`@earendil-works`)
+
+- **breaking (runtime):** peer/dev dependencies moved from `@mariozechner/pi-*` + `@sinclair/typebox` to `@earendil-works/pi-*` + `typebox` (pi 0.81.x)
+- **fix:** drop obsolete `session_switch` / `session_fork` handlers — switch/fork now rebind via `session_shutdown` + `session_start`
+- **fix:** `resources_discover` prefers in-memory dir state (event now fires after `session_start`)
+- **fix:** tool-triggered skill reload uses `sendUserMessage("/reload", { deliverAs: "followUp" })` without the dummy message + `setTimeout` race
+
 ## 1.3.1
 
 - **fix:** `ctx.ui.select` returns the selected string, not an index — all select handlers (`/add-dir`, `/suggest-dirs`, `/remove-dir`) now use `indexOf` to find the match
