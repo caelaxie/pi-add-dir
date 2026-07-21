@@ -22,9 +22,9 @@
  *   Shows active external directories above the editor
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
-import { Text, truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
-import { Type } from "@sinclair/typebox";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
 import * as childProcess from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
@@ -343,11 +343,10 @@ export default function addDirExtension(pi: ExtensionAPI) {
   // Resources discovery — register external skills natively
   // -----------------------------------------------------------------------
 
-  // This event fires before session_start, so we read from a temp file
-  // that was written when dirs were added/removed. This allows skills from
-  // external directories to be discovered as proper /skill:name commands.
+  // session_start runs before resources_discover, so in-memory state is
+  // preferred. Temp file covers reload edges and cold reconstruct.
   pi.on("resources_discover", (event, _ctx) => {
-    const dirs = readTempState(event.cwd);
+    const dirs = addedDirs.length > 0 ? addedDirs : readTempState(event.cwd);
     if (dirs.length === 0) return;
 
     const skillPaths = collectSkillPaths(dirs);
@@ -552,9 +551,9 @@ export default function addDirExtension(pi: ExtensionAPI) {
   // Session events
   // -----------------------------------------------------------------------
 
+  // session_switch/session_fork were removed — switch/fork now shut down the
+  // extension instance and emit session_start on the new one.
   pi.on("session_start", async (_e, ctx) => reconstructState(ctx));
-  pi.on("session_switch", async (_e, ctx) => reconstructState(ctx));
-  pi.on("session_fork", async (_e, ctx) => reconstructState(ctx));
   pi.on("session_tree", async (_e, ctx) => reconstructState(ctx));
 
   // Clean up temp state file on shutdown
@@ -812,17 +811,9 @@ export default function addDirExtension(pi: ExtensionAPI) {
       }
       response.push(`\nYou can now access files at: ${resolveDir(dirPath, ctx.cwd)}`);
 
-      // Trigger reload if skills found so they register as /skill:name
+      // Tools cannot call ctx.reload(); queue the built-in /reload as follow-up.
       if (dirCtx.skills.size > 0) {
-        // Use sendMessage to trigger reload without polluting command autocomplete
-        pi.sendMessage(
-          { customType: "add-dir:reload", content: [], display: false },
-          { triggerTurn: false },
-        );
-        // Schedule the actual reload via a brief delay to let the tool result render first
-        setTimeout(() => {
-          pi.sendUserMessage("/reload", { deliverAs: "followUp" });
-        }, 100);
+        pi.sendUserMessage("/reload", { deliverAs: "followUp" });
         response.push("\nTriggering reload to register skills as /skill:name commands...");
       }
 
