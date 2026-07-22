@@ -70,7 +70,6 @@ interface DirContext {
   claudeMd: string | null;
   skills: Map<string, string>;
   skillPaths: Map<string, string>;
-  extensionPaths: string[];
 }
 
 function scanDirContext(dir: string): DirContext {
@@ -80,7 +79,6 @@ function scanDirContext(dir: string): DirContext {
     claudeMd: null,
     skillPaths: new Map(),
     skills: new Map(),
-    extensionPaths: [],
   };
 
   ctx.agentsMd = readFileSafe(path.join(dir, "AGENTS.md"));
@@ -104,25 +102,6 @@ function scanDirContext(dir: string): DirContext {
         if (skillMd) {
           ctx.skillPaths.set(entry.name, skillMdPath);
           ctx.skills.set(entry.name, skillMd);
-        }
-      }
-    } catch {
-      // skip
-    }
-  }
-
-  const extDir = path.join(dir, ".pi", "extensions");
-  if (dirExists(extDir)) {
-    try {
-      const entries = fs.readdirSync(extDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isFile() && entry.name.endsWith(".ts")) {
-          ctx.extensionPaths.push(path.join(extDir, entry.name));
-        } else if (entry.isDirectory()) {
-          const indexPath = path.join(extDir, entry.name, "index.ts");
-          if (readFileSafe(indexPath) !== null) {
-            ctx.extensionPaths.push(indexPath);
-          }
         }
       }
     } catch {
@@ -260,7 +239,6 @@ describe("scanDirContext", () => {
     expect(ctx.agentsMd).toBeNull();
     expect(ctx.claudeMd).toBeNull();
     expect(ctx.skills.size).toBe(0);
-    expect(ctx.extensionPaths).toEqual([]);
   });
 
   it("finds root AGENTS.md", () => {
@@ -315,40 +293,17 @@ describe("scanDirContext", () => {
     expect(ctx.skills.size).toBe(0);
   });
 
-  it("discovers .ts extensions in .pi/extensions/", () => {
-    writeFile(tmpDir, ".pi/extensions/my-ext.ts", "export default () => {}");
-    const ctx = scanDirContext(tmpDir);
-    expect(ctx.extensionPaths.length).toBe(1);
-    expect(ctx.extensionPaths[0]).toContain("my-ext.ts");
-  });
-
-  it("discovers directory-based extensions with index.ts", () => {
-    writeFile(tmpDir, ".pi/extensions/complex-ext/index.ts", "export default () => {}");
-    const ctx = scanDirContext(tmpDir);
-    expect(ctx.extensionPaths.length).toBe(1);
-    expect(ctx.extensionPaths[0]).toContain("index.ts");
-  });
-
-  it("ignores extension dirs without index.ts", () => {
-    fs.mkdirSync(path.join(tmpDir, ".pi/extensions/no-index"), { recursive: true });
-    writeFile(tmpDir, ".pi/extensions/no-index/other.ts", "// not index");
-    const ctx = scanDirContext(tmpDir);
-    expect(ctx.extensionPaths.length).toBe(0);
-  });
-
   it("handles complex project with everything", () => {
     writeFile(tmpDir, "AGENTS.md", "# Root agents");
     writeFile(tmpDir, "CLAUDE.md", "# Claude");
     writeFile(tmpDir, ".pi/AGENTS.md", "# Pi agents");
     writeFile(tmpDir, ".pi/skills/skill-a/SKILL.md", "# Skill A");
     writeFile(tmpDir, ".agents/skills/skill-b/SKILL.md", "# Skill B");
-    writeFile(tmpDir, ".pi/extensions/ext.ts", "export default () => {}");
 
     const ctx = scanDirContext(tmpDir);
     expect(ctx.agentsMd).toContain("Root agents");
     expect(ctx.agentsMd).toContain("Pi agents");
     expect(ctx.claudeMd).toBe("# Claude");
     expect(ctx.skills.size).toBe(2);
-    expect(ctx.extensionPaths.length).toBe(1);
   });
 });

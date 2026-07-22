@@ -79,7 +79,6 @@ const CONTEXT_MARKERS = [
 ];
 
 const SKILL_DIRS = [".pi/skills", ".agents/skills", ".claude/skills"];
-const EXTENSION_DIR = ".pi/extensions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -136,20 +135,6 @@ function hasSkills(dir: string): boolean {
       return false;
     }
   });
-}
-
-function hasExtensions(dir: string): boolean {
-  const full = path.join(dir, EXTENSION_DIR);
-  if (!dirExists(full)) return false;
-  try {
-    const entries = fs.readdirSync(full, { withFileTypes: true });
-    return entries.some(e =>
-      (e.isFile() && e.name.endsWith(".ts")) ||
-      (e.isDirectory() && fileExists(path.join(full, e.name, "index.ts")))
-    );
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -887,12 +872,6 @@ function scoreCandidates(candidates: Candidate[], _cwd: string): Suggestion[] {
     if (hasSkills(dir)) {
       score = Math.min(score + 0.15, 1.0);
       data.reasons.push("has skills");
-    }
-
-    // Bonus for having extensions
-    if (hasExtensions(dir)) {
-      score = Math.min(score + 0.1, 1.0);
-      data.reasons.push("has .pi/extensions");
     }
 
     // Deduplicate reasons

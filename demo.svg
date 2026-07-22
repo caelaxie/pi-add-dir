@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="920" viewBox="0 0 820 920">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="750" viewBox="0 0 820 750">
   <style>
     text { font-family: 'SF Mono', 'Menlo', 'Consolas', monospace; font-size: 13px; }
     .dim { fill: #6b7280; }
@@ -15,7 +15,7 @@
   </style>
 
   <!-- Window chrome -->
-  <rect width="820" height="920" rx="10" fill="#1a1b26"/>
+  <rect width="820" height="750" rx="10" fill="#1a1b26"/>
   <rect width="820" height="36" rx="10" fill="#24283b"/>
   <rect y="26" width="820" height="10" fill="#24283b"/>
   <circle cx="20" cy="18" r="6" fill="#f7768e"/>
@@ -126,70 +126,41 @@
   <text x="48" y="567" class="accent bold">design-system</text>
   <text x="14" y="585" class="dim">     /Users/me/design-system</text>
   <text x="14" y="603" class="text">     Found: </text>
-  <text x="82" y="603" class="yellow">1 extension(s)</text>
-  <text x="14" y="621" class="muted">     ⚡ Extensions found — add to settings.json to enable</text>
+  <text x="82" y="603" class="yellow">CLAUDE.md</text>
 
   <!-- ═══════════════════════════════════════════════════════════════ -->
-  <!-- Scene 4: Agent using add_directory tool                        -->
+  <!-- Scene 4: /suggest-dirs with ecosystem diversity                -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
-  <text x="14" y="655" class="section">▎ llm tools</text>
+  <text x="14" y="637" class="section">▎ 16 ecosystems supported</text>
 
-  <text x="14" y="677" class="accent bold">❯</text>
-  <text x="28" y="677" class="text"> I need the auth service's API types</text>
+  <text x="14" y="659" class="accent bold">❯</text>
+  <text x="28" y="659" class="cyan">/suggest-dirs</text>
 
-  <text x="14" y="705" class="dim">  ┌ </text>
-  <text x="40" y="705" class="accent bold">add_directory </text>
-  <text x="160" y="705" class="green">/Users/me/monorepo/packages/auth</text>
-  <text x="420" y="705" class="dim"> — need auth API types</text>
-  <text x="14" y="723" class="dim">  └ </text>
-  <text x="40" y="723" class="green">✓ Added auth</text>
-  <text x="140" y="723" class="dim"> │ </text>
-  <text x="154" y="723" class="accent">AGENTS.md</text>
-  <text x="240" y="723" class="dim">, </text>
-  <text x="250" y="723" class="yellow">2 skills</text>
+  <text x="14" y="681" class="text">  📂 </text>
+  <text x="48" y="681" class="accent">packages/ui</text>
+  <text x="152" y="681" class="dim">(</text>
+  <text x="160" y="681" class="green">90%</text>
+  <text x="188" y="681" class="dim">)</text>
+  <text x="200" y="681" class="yellow">workspace member</text>
+  <text x="338" y="681" class="dim">, </text>
+  <text x="346" y="681" class="yellow">has AGENTS.md</text>
+  <text x="465" y="681" class="dim">, </text>
+  <text x="473" y="681" class="yellow">has skills</text>
 
-  <!-- Scene 4b: Agent using search_external_files -->
-  <text x="14" y="755" class="dim">  ┌ </text>
-  <text x="40" y="755" class="accent bold">search_external_files </text>
-  <text x="220" y="755" class="green">"*.types.ts"</text>
-  <text x="320" y="755" class="dim"> across 4 dir(s)</text>
-  <text x="14" y="773" class="dim">  └ </text>
-  <text x="40" y="773" class="green">✓ 6 file(s)</text>
-  <text x="128" y="773" class="dim"> matching "*.types.ts" in 3 dir(s)</text>
-
-  <!-- ═══════════════════════════════════════════════════════════════ -->
-  <!-- Scene 5: /suggest-dirs with ecosystem diversity                -->
-  <!-- ═══════════════════════════════════════════════════════════════ -->
-  <text x="14" y="807" class="section">▎ 16 ecosystems supported</text>
-
-  <text x="14" y="829" class="accent bold">❯</text>
-  <text x="28" y="829" class="cyan">/suggest-dirs</text>
-
-  <text x="14" y="851" class="text">  📂 </text>
-  <text x="48" y="851" class="accent">packages/ui</text>
-  <text x="152" y="851" class="dim">(</text>
-  <text x="160" y="851" class="green">90%</text>
-  <text x="188" y="851" class="dim">)</text>
-  <text x="200" y="851" class="yellow">workspace member</text>
-  <text x="338" y="851" class="dim">, </text>
-  <text x="346" y="851" class="yellow">has AGENTS.md</text>
-  <text x="465" y="851" class="dim">, </text>
-  <text x="473" y="851" class="yellow">has skills</text>
-
-  <text x="14" y="871" class="text">  📂 </text>
-  <text x="48" y="871" class="accent">../auth-svc</text>
-  <text x="145" y="871" class="dim">(</text>
-  <text x="153" y="871" class="green">60%</text>
-  <text x="181" y="871" class="dim">)</text>
-  <text x="200" y="871" class="yellow">Gemfile path dep</text>
-  <text x="338" y="871" class="dim">, </text>
-  <text x="346" y="871" class="yellow">Docker Compose</text>
-  <text x="465" y="871" class="dim">, </text>
-  <text x="473" y="871" class="yellow">TS project ref</text>
+  <text x="14" y="701" class="text">  📂 </text>
+  <text x="48" y="701" class="accent">../auth-svc</text>
+  <text x="145" y="701" class="dim">(</text>
+  <text x="153" y="701" class="green">60%</text>
+  <text x="181" y="701" class="dim">)</text>
+  <text x="200" y="701" class="yellow">Gemfile path dep</text>
+  <text x="338" y="701" class="dim">, </text>
+  <text x="346" y="701" class="yellow">Docker Compose</text>
+  <text x="465" y="701" class="dim">, </text>
+  <text x="473" y="701" class="yellow">TS project ref</text>
 
   <!-- Cursor -->
-  <text x="14" y="903" class="accent bold">❯</text>
-  <rect x="28" y="892" width="8" height="16" fill="#60a5fa" opacity="0.7">
+  <text x="14" y="733" class="accent bold">❯</text>
+  <rect x="28" y="722" width="8" height="16" fill="#60a5fa" opacity="0.7">
     <animate attributeName="opacity" values="0.7;0;0.7" dur="1.2s" repeatCount="indefinite"/>
   </rect>
 </svg>

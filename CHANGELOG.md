@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0
+
+### Align with Claude Code `/add-dir` baseline (#2, #4)
+
+- **breaking:** Removed the `add_directory` and `search_external_files` LLM tools. Pi's built-in file tools already operate on absolute paths, so dedicated model tools were redundant and only added schema/prompt cost.
+- **breaking:** Removed `.pi/extensions` detection, scanning, scoring bonus, setup hints, and the `extensionPaths` field. Adding a directory no longer recommends enabling executable code from it — this plugin intentionally does not load extensions, package settings, hooks, MCP config, prompts, themes, chains, or arbitrary project settings from added directories.
+- **breaking:** Dropped the `typebox` runtime/dev dependency (no remaining code uses it).
+- Docs, demo, and limitations updated to describe only command-driven directory registration.
+
+What remains: `/add-dir`, `/suggest-dirs`, `/remove-dir`, `/dirs`, AGENTS.md/CLAUDE.md system-prompt injection, native skill discovery via `resources_discover`, and the active-dirs widget.
+
 ## 1.4.0
 
 ### Compatibility with pi 0.81+ (`@earendil-works`)

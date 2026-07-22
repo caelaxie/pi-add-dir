@@ -147,16 +147,15 @@ echo "# Core library" > "$BASE/py-mono/libs/core/CLAUDE.md"
 git -C "$BASE/py-mono" init -q
 
 # ---------------------------------------------------------------------------
-# Scenario 7: Project with .pi/extensions in sibling
+# Scenario 7: Sibling with context files (AGENTS.md)
 # CWD: ext-project/main-app
-# Expected: ext-project/tooling (has .pi/extensions)
+# Expected: ext-project/tooling (has AGENTS.md)
 # ---------------------------------------------------------------------------
 mkdir -p "$BASE/ext-project/main-app"
-mkdir -p "$BASE/ext-project/tooling/.pi/extensions/my-ext"
+mkdir -p "$BASE/ext-project/tooling"
 
 echo '{"name": "main-app"}' > "$BASE/ext-project/main-app/package.json"
 echo '{"name": "tooling"}' > "$BASE/ext-project/tooling/package.json"
-echo "export default () => {}" > "$BASE/ext-project/tooling/.pi/extensions/my-ext/index.ts"
 echo "# Tooling conventions" > "$BASE/ext-project/tooling/AGENTS.md"
 git -C "$BASE/ext-project/main-app" init -q
 git -C "$BASE/ext-project/tooling" init -q

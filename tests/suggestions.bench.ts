@@ -81,7 +81,7 @@ const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    name: "sibling-with-extensions",
+    name: "sibling-with-context-files",
     cwd: "ext-project/main-app",
     expected: [
       "ext-project/tooling",
