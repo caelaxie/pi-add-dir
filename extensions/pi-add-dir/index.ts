@@ -14,18 +14,12 @@
  *   /remove-dir [path]  — remove a directory (interactive if no path)
  *   /dirs               — list all added directories
  *
- * Tools:
- *   add_directory           — lets the LLM request adding a directory
- *   search_external_files   — search for files across all external directories
- *
  * Widget:
  *   Shows active external directories above the editor
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
-import * as childProcess from "node:child_process";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -56,8 +50,6 @@ interface DirContext {
   skillPaths: Map<string, string>;
   /** Skills discovered (name → SKILL.md content) */
   skills: Map<string, string>;
-  /** Extensions found in .pi/extensions/ */
-  extensionPaths: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -72,12 +64,6 @@ const SKILL_DIRS = [
   ".agents/skills",
   ".claude/skills",
 ];
-
-// Extension directories to scan, relative to a project root
-const EXTENSION_DIRS = [
-  ".pi/extensions",
-];
-
 function resolveDir(input: string, cwd: string): string {
   const resolved = path.isAbsolute(input) ? input : path.resolve(cwd, input);
   try {
@@ -154,7 +140,7 @@ function removeTempState(cwd: string): void {
 }
 
 /**
- * Scan a directory for context files (AGENTS.md, CLAUDE.md), skills, and extensions.
+ * Scan a directory for context files (AGENTS.md, CLAUDE.md) and skills.
  */
 function scanDirContext(dir: string): DirContext {
   const ctx: DirContext = {
@@ -163,7 +149,6 @@ function scanDirContext(dir: string): DirContext {
     claudeMd: null,
     skillPaths: new Map(),
     skills: new Map(),
-    extensionPaths: [],
   };
 
   // Read context files from root and .pi/ subdirectory
@@ -196,28 +181,6 @@ function scanDirContext(dir: string): DirContext {
         if (skillMd) {
           ctx.skillPaths.set(entry.name, skillMdPath);
           ctx.skills.set(entry.name, skillMd);
-        }
-      }
-    } catch {
-      // Skip unreadable directories
-    }
-  }
-
-  // Discover extensions
-  for (const extDir of EXTENSION_DIRS) {
-    const fullExtDir = path.join(dir, extDir);
-    if (!dirExists(fullExtDir)) continue;
-
-    try {
-      const entries = fs.readdirSync(fullExtDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isFile() && entry.name.endsWith(".ts")) {
-          ctx.extensionPaths.push(path.join(fullExtDir, entry.name));
-        } else if (entry.isDirectory()) {
-          const indexPath = path.join(fullExtDir, entry.name, "index.ts");
-          if (readFileSafe(indexPath) !== null) {
-            ctx.extensionPaths.push(indexPath);
-          }
         }
       }
     } catch {
@@ -467,23 +430,22 @@ export default function addDirExtension(pi: ExtensionAPI) {
     ok: boolean;
     message: string;
     hasNewSkills: boolean;
-    extensionHints: string[];
   } {
     const absolutePath = resolveDir(dirPath, cwd);
 
     if (!dirExists(absolutePath)) {
-      return { ok: false, message: `Directory does not exist: ${absolutePath}`, hasNewSkills: false, extensionHints: [] };
+      return { ok: false, message: `Directory does not exist: ${absolutePath}`, hasNewSkills: false };
     }
 
     // Check for duplicates
     if (addedDirs.some(d => d.absolutePath === absolutePath)) {
-      return { ok: false, message: `Already added: ${absolutePath}`, hasNewSkills: false, extensionHints: [] };
+      return { ok: false, message: `Already added: ${absolutePath}`, hasNewSkills: false };
     }
 
     // Check it's not the current cwd
     const resolvedCwd = resolveDir(cwd, cwd);
     if (absolutePath === resolvedCwd) {
-      return { ok: false, message: `That's the current working directory — already in scope.`, hasNewSkills: false, extensionHints: [] };
+      return { ok: false, message: `That's the current working directory — already in scope.`, hasNewSkills: false };
     }
 
     const label = path.basename(absolutePath);
@@ -501,24 +463,13 @@ export default function addDirExtension(pi: ExtensionAPI) {
 
     const hasNewSkills = dirCtx.skills.size > 0;
 
-    // Detect extensions and build hints
-    const extensionHints: string[] = [];
-    if (dirCtx.extensionPaths.length > 0) {
-      extensionHints.push(
-        `Found ${dirCtx.extensionPaths.length} extension(s) in ${label}/.pi/extensions/.`,
-        `   To enable them, add to your settings.json:`,
-        `   { "extensions": ["${absolutePath}/.pi/extensions"] }`,
-        `   Then /reload to activate.`,
-      );
-    }
-
     const foundStr = found.length > 0 ? ` Found: ${found.join(", ")}.` : " No context files found.";
     let message = `Added ${label} (${absolutePath}).${foundStr}`;
     if (hasNewSkills) {
       message += ` Reloading to register skills as /skill:name commands...`;
     }
 
-    return { ok: true, message, hasNewSkills, extensionHints };
+    return { ok: true, message, hasNewSkills };
   }
 
   function removeDir(absolutePath: string, ctx: ExtensionContext): {
@@ -623,11 +574,6 @@ export default function addDirExtension(pi: ExtensionAPI) {
       const result = addDir(inputPath, ctx.cwd, ctx);
       ctx.ui.notify(result.message, result.ok ? "info" : "error");
 
-      // Show extension hints if any
-      if (result.extensionHints.length > 0) {
-        ctx.ui.notify(result.extensionHints.join("\n"), "warning");
-      }
-
       // Auto-reload if skills were found so they register as /skill:name
       if (result.ok && result.hasNewSkills) {
         await ctx.reload();
@@ -665,10 +611,6 @@ export default function addDirExtension(pi: ExtensionAPI) {
 
       const result = addDir(picked.absolutePath, ctx.cwd, ctx);
       ctx.ui.notify(result.message, result.ok ? "info" : "error");
-
-      if (result.extensionHints.length > 0) {
-        ctx.ui.notify(result.extensionHints.join("\n"), "warning");
-      }
 
       if (result.ok && result.hasNewSkills) {
         await ctx.reload();
@@ -735,7 +677,6 @@ export default function addDirExtension(pi: ExtensionAPI) {
         if (dirCtx.agentsMd) badges.push("AGENTS.md");
         if (dirCtx.claudeMd) badges.push("CLAUDE.md");
         if (dirCtx.skills.size > 0) badges.push(`${dirCtx.skills.size} skill(s)`);
-        if (dirCtx.extensionPaths.length > 0) badges.push(`${dirCtx.extensionPaths.length} extension(s)`);
 
         lines.push(`  📂 ${dir.label}`);
         lines.push(`     ${dir.absolutePath}`);
@@ -746,265 +687,10 @@ export default function addDirExtension(pi: ExtensionAPI) {
           const skillNames = [...dirCtx.skills.keys()].map(s => `/skill:${s}`).join(", ");
           lines.push(`     Skills: ${skillNames}`);
         }
-        if (dirCtx.extensionPaths.length > 0) {
-          lines.push(`     Extensions found — add to settings.json to enable`);
-        }
         lines.push("");
       }
 
       ctx.ui.notify(lines.join("\n"), "info");
-    },
-  });
-
-  // -----------------------------------------------------------------------
-  // LLM Tool — lets the agent request adding a directory
-  // -----------------------------------------------------------------------
-
-  pi.registerTool({
-    name: "add_directory",
-    label: "Add Directory",
-    description:
-      "Add an external directory to this session so its AGENTS.md, CLAUDE.md, and skills are loaded into context. " +
-      "Use this when you need to reference or work with code in a directory outside the current working directory.",
-    promptSnippet: "Add an external directory to this session (loads its AGENTS.md, skills, etc.)",
-    promptGuidelines: [
-      "Use add_directory when you need context from another project or directory outside cwd.",
-      "The directory's AGENTS.md and CLAUDE.md are injected into the system prompt automatically.",
-      "After adding, you can read/edit/write files in that directory using absolute paths.",
-    ],
-    parameters: Type.Object({
-      path: Type.String({
-        description: "Absolute or relative path to the directory to add",
-      }),
-      reason: Type.Optional(
-        Type.String({
-          description: "Why this directory is being added (shown to user)",
-        })
-      ),
-    }),
-
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const dirPath = resolveInputPath(params.path.replace(/^@/, ""), ctx.cwd);
-      const result = addDir(dirPath, ctx.cwd, ctx);
-
-      if (!result.ok) {
-        throw new Error(result.message);
-      }
-
-      // Build a useful response for the LLM
-      const dirCtx = scanDirContext(resolveDir(dirPath, ctx.cwd));
-      const response: string[] = [result.message];
-
-      if (dirCtx.agentsMd) {
-        response.push("\nAGENTS.md content has been injected into system context.");
-      }
-      if (dirCtx.claudeMd) {
-        response.push("CLAUDE.md content has been injected into system context.");
-      }
-      if (dirCtx.skills.size > 0) {
-        response.push(`\nDiscovered skills: ${[...dirCtx.skills.keys()].join(", ")}`);
-        response.push("Skills will be registered as /skill:name commands after reload.");
-      }
-      if (dirCtx.extensionPaths.length > 0) {
-        response.push(`\nFound ${dirCtx.extensionPaths.length} extension(s) in .pi/extensions/.`);
-        response.push(`To enable: add "${resolveDir(dirPath, ctx.cwd)}/.pi/extensions" to settings.json extensions array, then /reload.`);
-      }
-      response.push(`\nYou can now access files at: ${resolveDir(dirPath, ctx.cwd)}`);
-
-      // Tools cannot call ctx.reload(); queue the built-in /reload as follow-up.
-      if (dirCtx.skills.size > 0) {
-        pi.sendUserMessage("/reload", { deliverAs: "followUp" });
-        response.push("\nTriggering reload to register skills as /skill:name commands...");
-      }
-
-      return {
-        content: [{ type: "text", text: response.join("\n") }],
-        details: {
-          directory: resolveDir(dirPath, ctx.cwd),
-          hasAgentsMd: !!dirCtx.agentsMd,
-          hasClaudeMd: !!dirCtx.claudeMd,
-          skillCount: dirCtx.skills.size,
-          skillNames: [...dirCtx.skills.keys()],
-          extensionCount: dirCtx.extensionPaths.length,
-        },
-      };
-    },
-
-    renderCall(args, theme, _context) {
-      const dirPath = args.path?.replace(/^@/, "") ?? "";
-      let text = theme.fg("toolTitle", theme.bold("add_directory "));
-      text += theme.fg("accent", dirPath);
-      if (args.reason) {
-        text += theme.fg("dim", ` — ${args.reason}`);
-      }
-      return new Text(text, 0, 0);
-    },
-
-    renderResult(result, { expanded }, theme, _context) {
-      const details = result.details as {
-        directory?: string;
-        hasAgentsMd?: boolean;
-        hasClaudeMd?: boolean;
-        skillCount?: number;
-        skillNames?: string[];
-        extensionCount?: number;
-      } | undefined;
-
-      if (!details) {
-        const content = result.content?.[0];
-        const text = content && "text" in content ? content.text : "Done";
-        return new Text(theme.fg("success", `✓ ${text}`), 0, 0);
-      }
-
-      const parts: string[] = [];
-      parts.push(theme.fg("success", `✓ Added ${path.basename(details.directory ?? "")}`));
-
-      const badges: string[] = [];
-      if (details.hasAgentsMd) badges.push(theme.fg("accent", "AGENTS.md"));
-      if (details.hasClaudeMd) badges.push(theme.fg("accent", "CLAUDE.md"));
-      if (details.skillCount && details.skillCount > 0) {
-        badges.push(theme.fg("warning", `${details.skillCount} skills`));
-      }
-      if (details.extensionCount && details.extensionCount > 0) {
-        badges.push(theme.fg("dim", `${details.extensionCount} ext`));
-      }
-      if (badges.length > 0) {
-        parts.push(theme.fg("dim", " │ ") + badges.join(theme.fg("dim", ", ")));
-      }
-
-      if (expanded && details.skillNames && details.skillNames.length > 0) {
-        parts.push("\n" + theme.fg("muted", "  Skills: ") + details.skillNames.map(s => theme.fg("text", s)).join(", "));
-      }
-
-      return new Text(parts.join(""), 0, 0);
-    },
-  });
-
-  // -----------------------------------------------------------------------
-  // LLM Tool — search files across external directories
-  // -----------------------------------------------------------------------
-
-  pi.registerTool({
-    name: "search_external_files",
-    label: "Search External Files",
-    description:
-      "Search for files across all external directories added to this session. " +
-      "Use this when you need to find files in external directories, since the @ file picker " +
-      "only searches the current working directory.",
-    promptSnippet: "Search for files across all added external directories by name pattern",
-    promptGuidelines: [
-      "Use search_external_files when you need to find a file in an external directory but don't know its exact path.",
-      "Supports glob-style patterns like '*.ts', '**/*.test.js', 'src/**/*.rb'.",
-      "Returns matching file paths with their parent directory labels.",
-    ],
-    parameters: Type.Object({
-      pattern: Type.String({
-        description: "File name or glob pattern to search for (e.g., '*.ts', 'config/**', 'README.md')",
-      }),
-      maxResults: Type.Optional(
-        Type.Number({
-          description: "Maximum number of results to return (default: 50)",
-        })
-      ),
-    }),
-
-    async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
-      if (addedDirs.length === 0) {
-        throw new Error("No external directories added. Use /add-dir or add_directory first.");
-      }
-
-      const maxResults = params.maxResults ?? 50;
-      const pattern = params.pattern.replace(/^@/, "");
-
-      // Use find command for each directory
-      const results: { dir: string; label: string; files: string[] }[] = [];
-      let totalFound = 0;
-
-      for (const dir of addedDirs) {
-        if (signal?.aborted) break;
-        if (!dirExists(dir.absolutePath)) continue;
-
-        try {
-          const remaining = maxResults - totalFound;
-          if (remaining <= 0) break;
-
-          // Use spawnSync with array args to avoid shell injection
-          const hasSlash = pattern.includes("/");
-          const findFlag = hasSlash ? "-path" : "-name";
-          const findArgs = [
-            dir.absolutePath,
-            "-not", "-path", "*/node_modules/*",
-            "-not", "-path", "*/.git/*",
-            findFlag, pattern,
-            "-type", "f",
-          ];
-          const result = childProcess.spawnSync("find", findArgs, {
-            encoding: "utf-8",
-            timeout: 10_000,
-          });
-          const output = (result.stdout ?? "").trim();
-          const allFiles = output ? output.split("\n").filter(Boolean) : [];
-          const files = allFiles.slice(0, remaining);
-
-          if (files.length > 0) {
-            results.push({ dir: dir.absolutePath, label: dir.label, files });
-            totalFound += files.length;
-          }
-        } catch {
-          // Skip dirs where find fails
-        }
-      }
-
-      if (totalFound === 0) {
-        return {
-          content: [{ type: "text", text: `No files matching "${pattern}" found in ${addedDirs.length} external director${addedDirs.length === 1 ? "y" : "ies"}.` }],
-          details: { totalFound: 0, pattern },
-        };
-      }
-
-      const lines: string[] = [`Found ${totalFound} file(s) matching "${pattern}":\n`];
-      for (const r of results) {
-        lines.push(`📂 ${r.label} (${r.dir}):`);
-        for (const f of r.files) {
-          lines.push(`  ${f}`);
-        }
-        lines.push("");
-      }
-
-      return {
-        content: [{ type: "text", text: lines.join("\n") }],
-        details: { totalFound, pattern, dirCount: results.length },
-      };
-    },
-
-    renderCall(args, theme, _context) {
-      const pattern = args.pattern?.replace(/^@/, "") ?? "";
-      let text = theme.fg("toolTitle", theme.bold("search_external_files "));
-      text += theme.fg("accent", `"${pattern}"`);
-      text += theme.fg("dim", ` across ${addedDirs.length} dir(s)`);
-      return new Text(text, 0, 0);
-    },
-
-    renderResult(result, { expanded }, theme, _context) {
-      const details = result.details as { totalFound?: number; pattern?: string; dirCount?: number } | undefined;
-
-      if (!details || !details.totalFound) {
-        const content = result.content?.[0];
-        const text = content && "text" in content ? content.text : "No results";
-        return new Text(theme.fg("muted", text), 0, 0);
-      }
-
-      let text = theme.fg("success", `✓ ${details.totalFound} file(s)`);
-      text += theme.fg("dim", ` matching "${details.pattern}" in ${details.dirCount} dir(s)`);
-
-      if (expanded) {
-        const content = result.content?.[0];
-        if (content && "text" in content) {
-          text += "\n" + theme.fg("muted", content.text);
-        }
-      }
-
-      return new Text(text, 0, 0);
     },
   });
 }

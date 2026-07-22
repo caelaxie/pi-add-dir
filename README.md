@@ -54,23 +54,6 @@ Then `/reload` in pi.
 /remove-dir /Users/me/other-project
 ```
 
-### LLM Tools
-
-Two tools are available for the agent:
-
-| Tool | Description |
-|------|-------------|
-| `add_directory` | Add an external directory (loads its AGENTS.md, skills, etc.) |
-| `search_external_files` | Search for files across all external directories by name/pattern |
-
-The agent can request adding a directory on its own:
-
-> "I need to reference the shared library at /Users/me/libs/core — let me add it to the session."
-
-And search across external dirs when `@` file picker isn't available:
-
-> "Let me search for config files across the external directories."
-
 ### Smart Suggestions
 
 When you run `/add-dir` without arguments, the extension analyzes your project structure and suggests relevant directories:
@@ -114,7 +97,6 @@ The widget automatically truncates to fit your terminal width.
 │     ├─► Scans /other-project for:                       │
 │     │     AGENTS.md, CLAUDE.md                          │
 │     │     .pi/skills/, .agents/skills/, .claude/skills/ │
-│     │     .pi/extensions/ (detection only)              │
 │     │                                                   │
 │     ├─► Persists to session (survives restart)          │
 │     │                                                   │
@@ -155,19 +137,6 @@ Added directories are stored in the session via `pi.appendEntry()`. When you `/r
 
 A temp file (`/tmp/pi-add-dir-<hash>.json`) is also maintained so `resources_discover` can read the directory list before the session is fully loaded. This file is automatically synced with session state and cleaned up on `session_shutdown`.
 
-### Extension detection
-
-When adding a directory that contains `.pi/extensions/`, the extension detects them and shows actionable instructions:
-
-```
-Found 2 extension(s) in other-project/.pi/extensions/.
-   To enable them, add to your settings.json:
-   { "extensions": ["/path/to/other-project/.pi/extensions"] }
-   Then /reload to activate.
-```
-
-Extensions cannot be loaded dynamically at runtime (pi platform limitation), but the extension tells you exactly how to enable them.
-
 ### Performance
 
 Context injection is cached — the filesystem is only re-scanned when directories are added or removed, not on every turn. This keeps the `before_agent_start` hook fast.
@@ -181,16 +150,13 @@ When you add or remove a directory that contains skills, pi automatically reload
 | Works ✅ | Platform limitation ❌ |
 |---|---|
 | AGENTS.md / CLAUDE.md loaded into system prompt | `@` file fuzzy search doesn't include external dirs¹ |
-| Skills registered as native `/skill:name` commands | External `.pi/extensions/` are not auto-loaded² |
-| Agent can read/edit/write any path | Can't change `ctx.cwd` at runtime³ |
+| Skills registered as native `/skill:name` commands | Can't change `ctx.cwd` at runtime² |
+| Agent can read/edit/write any path | |
 | Persists across session restarts | |
-| File search across external dirs via LLM tool | |
-| Extension detection with setup instructions | |
 
 **Notes:**
-1. The `@` file picker is a TUI-level feature that can't be extended from an extension. Use the `search_external_files` tool as a workaround — the agent can call it to find files across all external directories.
-2. Pi doesn't support loading extensions dynamically at runtime. When extensions are detected, you'll see instructions to add them to `settings.json` manually.
-3. `ctx.cwd` is read-only in the pi extension API. The agent uses absolute paths for external directories, which works well in practice.
+1. The `@` file picker is a TUI-level feature that can't be extended from an extension. Use absolute paths to reference files in external directories — pi's built-in file tools already support them.
+2. `ctx.cwd` is read-only in the pi extension API. The agent uses absolute paths for external directories, which works well in practice.
 
 ## Changelog
 
