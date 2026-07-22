@@ -1,7 +1,6 @@
 /**
  * pi-add-dir — Add external directories to your pi session.
  *
- * Loads AGENTS.md / CLAUDE.md and discovers skills from added directories,
  * Loads AGENTS.md / CLAUDE.md from added directories and injects them into the
  * system prompt every turn. Skill roots are delegated to pi's native recursive
  * loader. Runtime state lives only in the current session: it survives an
