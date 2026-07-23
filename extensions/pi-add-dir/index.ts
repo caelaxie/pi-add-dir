@@ -8,11 +8,14 @@
  * `resources_discover` event, making them available as `/skill:name` commands.
  *
  * Commands:
- *   /add-dir <path>     — add an external directory
- *   /add-dir            — interactive mode with suggestions
- *   /suggest-dirs       — show directory suggestions
- *   /remove-dir [path]  — remove a directory (interactive if no path)
+ *   /add-dir <path>     — add an external directory (path-prefix completion)
+ *   /add-dir            — prompt for a directory path
+ *   /remove-dir [path]  — remove a directory (path/label completion, picker if no path)
  *   /dirs               — list all added directories
+ *
+ * Completion is filesystem-path based (like Claude Code's `/add-dir`):
+ * `~` is expanded, relative paths resolve against the session cwd, and results
+ * are directories only with absolute canonical paths.
  *
  * Widget:
  *   Shows active external directories above the editor
@@ -24,7 +27,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { suggestDirectories } from "./suggestions.js";
+import { completeDirectoryPath, resolveAddedDir } from "./completion.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -404,28 +407,6 @@ export default function addDirExtension(pi: ExtensionAPI) {
   // Core operations
   // -----------------------------------------------------------------------
 
-  /**
-   * Resolve a user-provided input that might be a label (e.g. "xshop")
-   * instead of a real path. Checks suggestions for a matching label
-   * when the input doesn't resolve to an existing directory.
-   */
-  function resolveInputPath(input: string, cwd: string): string {
-    // If it resolves to an existing dir, use it as-is
-    if (dirExists(resolveDir(input, cwd))) return input;
-
-    // If it looks like a plain name (no separators, not relative), check suggestions
-    if (!path.isAbsolute(input) && !input.includes(path.sep) && !input.startsWith(".")) {
-      const suggestions = suggestDirectories({
-        cwd,
-        alreadyAdded: addedDirs.map(d => d.absolutePath),
-      });
-      const match = suggestions.find(s => s.label === input);
-      if (match) return match.absolutePath;
-    }
-
-    return input;
-  }
-
   function addDir(dirPath: string, cwd: string, ctx: ExtensionContext): {
     ok: boolean;
     message: string;
@@ -532,86 +513,26 @@ export default function addDirExtension(pi: ExtensionAPI) {
   // -----------------------------------------------------------------------
 
   pi.registerCommand("add-dir", {
-    description: "Add an external directory to this session (shows suggestions when called without args)",
+    description: "Add an external directory to this session (/add-dir <path>)",
+    getArgumentCompletions(prefix: string) {
+      // Pure filesystem-path completion — no project scanning.
+      return completeDirectoryPath(prefix, currentCwd);
+    },
     handler: async (args, ctx) => {
       let inputPath = args?.trim();
 
       if (!inputPath) {
-        // Show suggestions when called without args
-        const suggestions = suggestDirectories({
-          cwd: ctx.cwd,
-          alreadyAdded: addedDirs.map(d => d.absolutePath),
-        });
-
-        if (suggestions.length > 0) {
-          const choices = suggestions.map(s => {
-            const reasons = s.reasons.slice(0, 2).join(", ");
-            return `${s.label} — ${s.absolutePath} (${reasons})`;
-          });
-          choices.push("📝 Enter a custom path...");
-
-          const selected = await ctx.ui.select("Add directory:", choices);
-          if (selected === undefined) return;
-
-          const selectedIdx = choices.indexOf(selected);
-          if (selectedIdx === choices.length - 1 || selectedIdx === -1) {
-            // Custom path (last option or not found)
-            const prompted = await ctx.ui.input("Directory path:", "");
-            if (!prompted) return;
-            inputPath = prompted;
-          } else {
-            inputPath = suggestions[selectedIdx].absolutePath;
-          }
-        } else {
-          const prompted = await ctx.ui.input("Directory path (no suggestions found):", "");
-          if (!prompted) return;
-          inputPath = prompted;
-        }
+        // No-argument fallback: prompt for a path. Never runs an ecosystem scan.
+        const prompted = await ctx.ui.input("Directory path:", "");
+        if (!prompted) return;
+        inputPath = prompted.trim();
+        if (!inputPath) return;
       }
-
-      inputPath = resolveInputPath(inputPath, ctx.cwd);
 
       const result = addDir(inputPath, ctx.cwd, ctx);
       ctx.ui.notify(result.message, result.ok ? "info" : "error");
 
       // Auto-reload if skills were found so they register as /skill:name
-      if (result.ok && result.hasNewSkills) {
-        await ctx.reload();
-      }
-    },
-  });
-
-  pi.registerCommand("suggest-dirs", {
-    description: "Show directory suggestions based on project structure",
-    handler: async (_args, ctx) => {
-      const suggestions = suggestDirectories({
-        cwd: ctx.cwd,
-        alreadyAdded: addedDirs.map(d => d.absolutePath),
-      });
-
-      if (suggestions.length === 0) {
-        ctx.ui.notify("No suggestions found. Try /add-dir <path> to add manually.", "info");
-        return;
-      }
-
-      const choices = suggestions.map(s => {
-        const score = Math.round(s.score * 100);
-        const reasons = s.reasons.slice(0, 2).join(", ");
-        return `${s.label} (${score}%) — ${reasons}`;
-      });
-
-      const selected = await ctx.ui.select("Suggested directories — pick to add:", choices);
-      if (selected === undefined) return;
-
-      const selectedIdx = choices.indexOf(selected);
-      if (selectedIdx === -1) return;
-
-      const picked = suggestions[selectedIdx];
-      if (!picked) return;
-
-      const result = addDir(picked.absolutePath, ctx.cwd, ctx);
-      ctx.ui.notify(result.message, result.ok ? "info" : "error");
-
       if (result.ok && result.hasNewSkills) {
         await ctx.reload();
       }
@@ -636,10 +557,20 @@ export default function addDirExtension(pi: ExtensionAPI) {
       let absolutePath: string | undefined;
 
       if (args?.trim()) {
-        // Support both labels and paths
-        const input = args.trim();
-        const byLabel = addedDirs.find(d => d.label === input);
-        absolutePath = byLabel ? byLabel.absolutePath : resolveDir(input, ctx.cwd);
+        // Path authoritative; basename/label fallback rejects ambiguity.
+        const resolved = resolveAddedDir(args, addedDirs, ctx.cwd);
+        if (resolved.ok) {
+          absolutePath = resolved.absolutePath;
+        } else if (resolved.reason === "ambiguous") {
+          ctx.ui.notify(
+            `Ambiguous name "${args.trim()}" — use the full path:\n${resolved.candidates!.join("\n")}`,
+            "error",
+          );
+          return;
+        } else {
+          // notfound — pass the resolved path through so removeDir reports it.
+          absolutePath = resolveDir(args.trim(), ctx.cwd);
+        }
       } else {
         // Interactive: pick from list
         const choices = addedDirs.map(d => `${d.label} — ${d.absolutePath}`);

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0
+
+### Claude-style path completion for `/add-dir` (#6)
+
+- **breaking:** Removed the suggestion engine and the `/suggest-dirs` command. There is no more sibling/workspace/dependency/Docker/submodule/Gradle/Maven/etc. heuristic discovery.
+- **breaking:** Removed label-based resolution for `/add-dir`. A bare name is now treated as a path, not matched against project suggestions.
+- **feat:** `/add-dir` now has filesystem-path completion (`Tab`): `~` is expanded, relative paths resolve against the session cwd, results are directories only, and symlinks canonicalize to their real target. Spaces are handled deterministically.
+- **feat:** `/add-dir` with no argument prompts for a path (no ecosystem scan).
+- **feat:** `/remove-dir` rejects an ambiguous basename and lists the candidate absolute paths; an exact stored path remains authoritative.
+- **test:** Replaced the suggestion unit/benchmark suites with `tests/completion.test.ts` covering absolute/relative/`~` completion, spaces, symlink canonicalization, and ambiguous-basename removal.
+
+Public commands are now `/add-dir`, `/remove-dir`, and `/dirs`.
+
 ## 2.0.0
 
 ### Align with Claude Code `/add-dir` baseline (#2, #4)
