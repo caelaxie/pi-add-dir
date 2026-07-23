@@ -87,10 +87,11 @@ The widget automatically truncates to fit your terminal width.
 │     │     AGENTS.md, CLAUDE.md                          │
 │     │     .pi/skills/, .agents/skills/, .claude/skills/ │
 │     │                                                   │
-│     ├─► Persists to session (survives restart)          │
+│     ├─► Lives in the live session (survives /reload)    │
 │     │                                                   │
-│     ├─► Registers skills via resources_discover         │
-│     │   (auto-reloads pi to activate /skill:name)       │
+│     ├─► Returns skill-root dirs via resources_discover  │
+│     │   (pi's native loader recurses; auto-reload on    │
+│     │   add-with-skills and on every /remove-dir)       │
 │     │                                                   │
 │     └─► Every turn: injects found context files         │
 │         into the system prompt via                      │
@@ -114,17 +115,21 @@ For each added directory, the extension reads:
 |------|---------------------|
 | `AGENTS.md` | `<dir>/AGENTS.md`, `<dir>/.pi/AGENTS.md` |
 | `CLAUDE.md` | `<dir>/CLAUDE.md`, `<dir>/.pi/CLAUDE.md` |
-| Skills | `<dir>/.pi/skills/*/SKILL.md`, `<dir>/.agents/skills/*/SKILL.md`, `<dir>/.claude/skills/*/SKILL.md` |
+| Skills | Skill-root dirs `<dir>/.pi/skills`, `<dir>/.agents/skills`, `<dir>/.claude/skills` are returned to pi's native recursive loader |
 
 Context files are appended to the system prompt on every turn (cached — filesystem is only re-scanned when directories change).
 
 Skills are registered natively with pi via the `resources_discover` event, so they appear as `/skill:name` commands with full autocomplete support.
 
-### What's persisted
+### Session lifecycle
 
-Added directories are stored in the session via `pi.appendEntry()`. When you `/resume` a session, the directories are automatically restored.
+Added directories live in the **current session only** — this matches the Claude Code `/add-dir` baseline. Specifically:
 
-A temp file (`/tmp/pi-add-dir-<hash>.json`) is also maintained so `resources_discover` can read the directory list before the session is fully loaded. This file is automatically synced with session state and cleaned up on `session_shutdown`.
+- Runtime additions are kept in memory and are **not** restored on `startup`, `/new`, `/resume`, or `/fork`.
+- They **do** survive an in-process `/reload`: the set is reconstructed from the session's `add-dir:state` entries.
+- The directory set is session-wide (shared across branches), so navigating the session tree never desyncs the widget/context from the active `/skill:name` commands.
+- `ctx.cwd` is never changed.
+- There is **no temp-file state** — `/tmp/pi-add-dir-*.json` is gone.
 
 ### Performance
 
@@ -132,7 +137,9 @@ Context injection is cached — the filesystem is only re-scanned when directori
 
 ### Auto-reload behavior
 
-When you add or remove a directory that contains skills, pi automatically reloads to register/unregister those skills as `/skill:name` commands. This is a brief operation — your session state is preserved.
+- Adding a directory that has any supported skill root triggers a reload so new skills register as `/skill:name`.
+- **Every** successful `/remove-dir` triggers a reload, unconditionally — the directory or its `SKILL.md` may already be deleted, and a reload is the only way to guarantee stale skills are unregistered.
+- Reloads are terminal for the command handler. They're brief and preserve your session state.
 
 ## Limitations
 
@@ -141,11 +148,12 @@ When you add or remove a directory that contains skills, pi automatically reload
 | AGENTS.md / CLAUDE.md loaded into system prompt | `@` file fuzzy search doesn't include external dirs¹ |
 | Skills registered as native `/skill:name` commands | Can't change `ctx.cwd` at runtime² |
 | Agent can read/edit/write any path | |
-| Persists across session restarts | |
+| Survives in-process `/reload` | Not restored on startup/new/resume/fork³ |
 
 **Notes:**
 1. The `@` file picker is a TUI-level feature that can't be extended from an extension. Use absolute paths to reference files in external directories — pi's built-in file tools already support them.
 2. `ctx.cwd` is read-only in the pi extension API. The agent uses absolute paths for external directories, which works well in practice.
+3. Pi 0.81 forks from a single branch and has no public handoff API for extension state, so runtime-added dirs cannot be carried across a fork. Re-add them (or pass them via the startup flag) after forking.
 
 ## Changelog
 

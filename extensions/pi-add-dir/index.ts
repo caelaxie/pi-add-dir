@@ -1,8 +1,11 @@
 /**
  * pi-add-dir — Add external directories to your pi session.
  *
- * Loads AGENTS.md / CLAUDE.md and discovers skills from added directories,
- * injecting them into the system prompt every turn. Persists across restarts.
+ * Loads AGENTS.md / CLAUDE.md from added directories and injects them into the
+ * system prompt every turn. Skill roots are delegated to pi's native recursive
+ * loader. Runtime state lives only in the current session: it survives an
+ * in-process /reload (reconstructed from session entries) but is not restored
+ * across startup/new/resume/fork.
  *
  * Skills from external directories are registered natively via the
  * `resources_discover` event, making them available as `/skill:name` commands.
@@ -23,9 +26,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { completeDirectoryPath, resolveAddedDir } from "./completion.js";
 
@@ -49,10 +50,8 @@ interface DirContext {
   agentsMd: string | null;
   /** Content of CLAUDE.md if found */
   claudeMd: string | null;
-  /** Skills discovered (name → SKILL.md absolute path) */
-  skillPaths: Map<string, string>;
-  /** Skills discovered (name → SKILL.md content) */
-  skills: Map<string, string>;
+  /** Whether any supported skill-root directory exists (discovery delegated to pi) */
+  hasSkillRoot: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -93,56 +92,6 @@ function readFileSafe(filePath: string): string | null {
 }
 
 /**
- * Generate a deterministic hash for a cwd to use as a temp file key.
- */
-function cwdHash(cwd: string): string {
-  return crypto.createHash("sha256").update(cwd).digest("hex").slice(0, 12);
-}
-
-/**
- * Path to the temp state file used by resources_discover.
- * Keyed by cwd so different projects don't share state.
- */
-function getTempStatePath(cwd: string): string {
-  return path.join(os.tmpdir(), `pi-add-dir-${cwdHash(cwd)}.json`);
-}
-
-/**
- * Write directory list to the temp state file so resources_discover can read it.
- */
-function writeTempState(cwd: string, dirs: AddedDir[]): void {
-  try {
-    fs.writeFileSync(getTempStatePath(cwd), JSON.stringify({ dirs }), "utf-8");
-  } catch {
-    // Non-critical — temp state is a performance optimization
-  }
-}
-
-/**
- * Read directory list from the temp state file.
- */
-function readTempState(cwd: string): AddedDir[] {
-  try {
-    const content = fs.readFileSync(getTempStatePath(cwd), "utf-8");
-    const data = JSON.parse(content) as { dirs?: AddedDir[] };
-    return data.dirs ?? [];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Remove the temp state file for a given cwd.
- */
-function removeTempState(cwd: string): void {
-  try {
-    fs.unlinkSync(getTempStatePath(cwd));
-  } catch {
-    // Already gone or never existed
-  }
-}
-
-/**
  * Scan a directory for context files (AGENTS.md, CLAUDE.md) and skills.
  */
 function scanDirContext(dir: string): DirContext {
@@ -150,8 +99,7 @@ function scanDirContext(dir: string): DirContext {
     dir,
     agentsMd: null,
     claudeMd: null,
-    skillPaths: new Map(),
-    skills: new Map(),
+    hasSkillRoot: false,
   };
 
   // Read context files from root and .pi/ subdirectory
@@ -170,55 +118,30 @@ function scanDirContext(dir: string): DirContext {
     }
   }
 
-  // Discover skills
-  for (const skillDir of SKILL_DIRS) {
-    const fullSkillDir = path.join(dir, skillDir);
-    if (!dirExists(fullSkillDir)) continue;
-
-    try {
-      const entries = fs.readdirSync(fullSkillDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const skillMdPath = path.join(fullSkillDir, entry.name, "SKILL.md");
-        const skillMd = readFileSafe(skillMdPath);
-        if (skillMd) {
-          ctx.skillPaths.set(entry.name, skillMdPath);
-          ctx.skills.set(entry.name, skillMd);
-        }
-      }
-    } catch {
-      // Skip unreadable directories
-    }
-  }
+  // Skill roots — presence only. pi's native loader handles recursive discovery,
+  // symlinks, frontmatter validation, root markdown skills, diagnostics, and
+  // collisions from the directories we return via resources_discover.
+  ctx.hasSkillRoot = SKILL_DIRS.some(skillDir => dirExists(path.join(dir, skillDir)));
 
   return ctx;
 }
 
 /**
- * Collect all SKILL.md paths from a list of directories.
+ * Collect existing skill-root directories from a list of added directories.
+ * Returned via resources_discover so pi's native recursive loader handles
+ * skill discovery (symlinks, frontmatter validation, collisions, etc.).
  */
-function collectSkillPaths(dirs: AddedDir[]): string[] {
-  const skillPaths: string[] = [];
+function collectSkillRoots(dirs: AddedDir[]): string[] {
+  const skillRoots: string[] = [];
   for (const dir of dirs) {
-    if (!dirExists(dir.absolutePath)) continue;
     for (const skillDir of SKILL_DIRS) {
       const fullSkillDir = path.join(dir.absolutePath, skillDir);
-      if (!dirExists(fullSkillDir)) continue;
-      try {
-        const entries = fs.readdirSync(fullSkillDir, { withFileTypes: true });
-        for (const entry of entries) {
-          if (!entry.isDirectory()) continue;
-          const skillMdPath = path.join(fullSkillDir, entry.name, "SKILL.md");
-          if (readFileSafe(skillMdPath) !== null) {
-            skillPaths.push(skillMdPath);
-          }
-        }
-      } catch {
-        // Skip unreadable directories
+      if (dirExists(fullSkillDir)) {
+        skillRoots.push(fullSkillDir);
       }
     }
   }
-  return skillPaths;
+  return skillRoots;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,14 +187,10 @@ function buildContextInjection(dirs: AddedDir[]): string {
       sections.push(`\n#### CLAUDE.md (from ${dir.label})\n${ctx.claudeMd}`);
     }
 
-    // Skills — now registered natively, just mention them
-    if (ctx.skills.size > 0) {
-      sections.push(`\n#### Skills from ${dir.label} (registered as /skill:name commands):`);
-      for (const [name, content] of ctx.skills) {
-        const descMatch = content.match(/^---\n[\s\S]*?description:\s*>?\s*\n?\s*(.*?)(?:\n---|\n\w)/m);
-        const desc = descMatch?.[1]?.trim() ?? "No description";
-        sections.push(`- **${name}**: ${desc} — use \`/skill:${name}\` or read \`${ctx.skillPaths.get(name)}\``);
-      }
+    // Skills — discovery is delegated to pi's native loader; just note presence.
+    // pi already injects registered skill descriptions into the system prompt.
+    if (ctx.hasSkillRoot) {
+      sections.push(`\n#### Skills from ${dir.label}: registered natively as \`/skill:name\` commands.`);
     }
 
     // Summary of directory contents
@@ -301,57 +220,55 @@ function buildContextInjection(dirs: AddedDir[]): string {
 export default function addDirExtension(pi: ExtensionAPI) {
   // Per-session state
   let addedDirs: AddedDir[] = [];
-
-  // Track the cwd for temp state file operations
+  // Cwd captured at session start for getArgumentCompletions, which has no ctx.
   let currentCwd: string = "";
 
   // -----------------------------------------------------------------------
   // Resources discovery — register external skills natively
   // -----------------------------------------------------------------------
 
-  // session_start runs before resources_discover, so in-memory state is
-  // preferred. Temp file covers reload edges and cold reconstruct.
-  pi.on("resources_discover", (event, _ctx) => {
-    const dirs = addedDirs.length > 0 ? addedDirs : readTempState(event.cwd);
-    if (dirs.length === 0) return;
+  // session_start fires before resources_discover, so addedDirs is already
+  // reconstructed in memory. No temp-file sync needed.
+  pi.on("resources_discover", () => {
+    if (addedDirs.length === 0) return;
 
-    const skillPaths = collectSkillPaths(dirs);
-    if (skillPaths.length === 0) return;
+    const skillRoots = collectSkillRoots(addedDirs);
+    if (skillRoots.length === 0) return;
 
-    return { skillPaths };
+    return { skillPaths: skillRoots };
   });
 
   // -----------------------------------------------------------------------
   // State reconstruction
   // -----------------------------------------------------------------------
 
-  function reconstructState(ctx: ExtensionContext) {
+  function reconstructState(ctx: ExtensionContext, reason: "startup" | "reload" | "new" | "resume" | "fork") {
     addedDirs = [];
     currentCwd = ctx.cwd;
 
-    for (const entry of ctx.sessionManager.getBranch()) {
-      if (entry.type !== "custom") continue;
-      if (entry.customType === "add-dir:state") {
-        addedDirs = (entry.data as { dirs: AddedDir[] })?.dirs ?? [];
+    // Only an in-process /reload reconstructs runtime state. startup/new/resume/fork
+    // start with no runtime-added directories (matching the Claude Code baseline).
+    if (reason === "reload") {
+      // Session-wide: scan every entry (not just the active branch) and take the
+      // latest add-dir:state. The directory set is shared across the whole session.
+      const entries = ctx.sessionManager.getEntries();
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (entry.type === "custom" && entry.customType === "add-dir:state") {
+          addedDirs = (entry.data as { dirs?: AddedDir[] } | undefined)?.dirs ?? [];
+          break;
+        }
       }
     }
 
     // Invalidate cache since we may have switched sessions
     invalidateContextCache();
 
-    // Sync temp state file so resources_discover stays current
-    writeTempState(currentCwd, addedDirs);
-
     updateWidget(ctx);
   }
 
-  function persistState(cwd?: string) {
+  function persistState() {
     pi.appendEntry("add-dir:state", { dirs: addedDirs });
-    // Also write to temp file for resources_discover
-    const effectiveCwd = cwd || currentCwd;
-    if (effectiveCwd) {
-      writeTempState(effectiveCwd, addedDirs);
-    }
   }
 
   // -----------------------------------------------------------------------
@@ -410,29 +327,29 @@ export default function addDirExtension(pi: ExtensionAPI) {
   function addDir(dirPath: string, cwd: string, ctx: ExtensionContext): {
     ok: boolean;
     message: string;
-    hasNewSkills: boolean;
+    hasSkillRoot: boolean;
   } {
     const absolutePath = resolveDir(dirPath, cwd);
 
     if (!dirExists(absolutePath)) {
-      return { ok: false, message: `Directory does not exist: ${absolutePath}`, hasNewSkills: false };
+      return { ok: false, message: `Directory does not exist: ${absolutePath}`, hasSkillRoot: false };
     }
 
     // Check for duplicates
     if (addedDirs.some(d => d.absolutePath === absolutePath)) {
-      return { ok: false, message: `Already added: ${absolutePath}`, hasNewSkills: false };
+      return { ok: false, message: `Already added: ${absolutePath}`, hasSkillRoot: false };
     }
 
     // Check it's not the current cwd
     const resolvedCwd = resolveDir(cwd, cwd);
     if (absolutePath === resolvedCwd) {
-      return { ok: false, message: `That's the current working directory — already in scope.`, hasNewSkills: false };
+      return { ok: false, message: `That's the current working directory — already in scope.`, hasSkillRoot: false };
     }
 
     const label = path.basename(absolutePath);
     addedDirs.push({ absolutePath, label, addedAt: Date.now() });
     invalidateContextCache();
-    persistState(cwd);
+    persistState();
     updateWidget(ctx);
 
     // Report what was found
@@ -440,60 +357,48 @@ export default function addDirExtension(pi: ExtensionAPI) {
     const found: string[] = [];
     if (dirCtx.agentsMd) found.push("AGENTS.md");
     if (dirCtx.claudeMd) found.push("CLAUDE.md");
-    if (dirCtx.skills.size > 0) found.push(`${dirCtx.skills.size} skill(s)`);
+    if (dirCtx.hasSkillRoot) found.push("skills");
 
-    const hasNewSkills = dirCtx.skills.size > 0;
+    const hasSkillRoot = dirCtx.hasSkillRoot;
 
     const foundStr = found.length > 0 ? ` Found: ${found.join(", ")}.` : " No context files found.";
     let message = `Added ${label} (${absolutePath}).${foundStr}`;
-    if (hasNewSkills) {
+    if (hasSkillRoot) {
       message += ` Reloading to register skills as /skill:name commands...`;
     }
 
-    return { ok: true, message, hasNewSkills };
+    return { ok: true, message, hasSkillRoot };
   }
 
   function removeDir(absolutePath: string, ctx: ExtensionContext): {
     ok: boolean;
     message: string;
-    hadSkills: boolean;
   } {
     const idx = addedDirs.findIndex(d => d.absolutePath === absolutePath);
     if (idx === -1) {
-      return { ok: false, message: `Not found: ${absolutePath}`, hadSkills: false };
+      return { ok: false, message: `Not found: ${absolutePath}` };
     }
-
-    // Check if this dir had skills before removing
-    const dirCtx = scanDirContext(absolutePath);
-    const hadSkills = dirCtx.skills.size > 0;
 
     const removed = addedDirs.splice(idx, 1)[0];
     invalidateContextCache();
     persistState();
     updateWidget(ctx);
 
-    let message = `Removed ${removed.label} (${removed.absolutePath}).`;
-    if (hadSkills) {
-      message += ` Reloading to unregister skills...`;
-    }
-    return { ok: true, message, hadSkills };
+    // Removal always refreshes resources: the directory or its SKILL.md may
+    // already be gone, and a stale filesystem check could leave skills registered.
+    return { ok: true, message: `Removed ${removed.label} (${removed.absolutePath}). Reloading to refresh skills...` };
   }
 
   // -----------------------------------------------------------------------
   // Session events
   // -----------------------------------------------------------------------
 
-  // session_switch/session_fork were removed — switch/fork now shut down the
-  // extension instance and emit session_start on the new one.
-  pi.on("session_start", async (_e, ctx) => reconstructState(ctx));
-  pi.on("session_tree", async (_e, ctx) => reconstructState(ctx));
-
-  // Clean up temp state file on shutdown
-  pi.on("session_shutdown", async () => {
-    if (currentCwd) {
-      removeTempState(currentCwd);
-    }
-  });
+  // session_start.reason drives reconstruction. Only an in-process /reload
+  // restores runtime-added dirs (from session entries); startup/new/resume/fork
+  // start empty. The directory set is session-wide, so we do NOT reconstruct on
+  // session_tree — Pi does not emit resources_discover after tree navigation,
+  // and branch-local state would desync the widget/context from active skills.
+  pi.on("session_start", async (event, ctx) => reconstructState(ctx, event.reason));
 
   // -----------------------------------------------------------------------
   // System prompt injection
@@ -532,8 +437,8 @@ export default function addDirExtension(pi: ExtensionAPI) {
       const result = addDir(inputPath, ctx.cwd, ctx);
       ctx.ui.notify(result.message, result.ok ? "info" : "error");
 
-      // Auto-reload if skills were found so they register as /skill:name
-      if (result.ok && result.hasNewSkills) {
+      // Reload (terminal) when skills may need registering.
+      if (result.ok && result.hasSkillRoot) {
         await ctx.reload();
       }
     },
@@ -586,8 +491,8 @@ export default function addDirExtension(pi: ExtensionAPI) {
       const result = removeDir(absolutePath, ctx);
       ctx.ui.notify(result.message, result.ok ? "info" : "error");
 
-      // Auto-reload if skills were present so they get unregistered
-      if (result.ok && result.hadSkills) {
+      // Removal always refreshes resources (terminal).
+      if (result.ok) {
         await ctx.reload();
       }
     },
@@ -607,17 +512,14 @@ export default function addDirExtension(pi: ExtensionAPI) {
         const badges: string[] = [];
         if (dirCtx.agentsMd) badges.push("AGENTS.md");
         if (dirCtx.claudeMd) badges.push("CLAUDE.md");
-        if (dirCtx.skills.size > 0) badges.push(`${dirCtx.skills.size} skill(s)`);
+        if (dirCtx.hasSkillRoot) badges.push("skills");
 
         lines.push(`  📂 ${dir.label}`);
         lines.push(`     ${dir.absolutePath}`);
         if (badges.length > 0) {
           lines.push(`     Found: ${badges.join(", ")}`);
         }
-        if (dirCtx.skills.size > 0) {
-          const skillNames = [...dirCtx.skills.keys()].map(s => `/skill:${s}`).join(", ");
-          lines.push(`     Skills: ${skillNames}`);
-        }
+        if (dirCtx.hasSkillRoot) lines.push("     Skills: registered natively (/skill:name)");
         lines.push("");
       }
 

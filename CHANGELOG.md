@@ -11,6 +11,18 @@
 - **feat:** `/remove-dir` rejects an ambiguous basename and lists the candidate absolute paths; an exact stored path remains authoritative.
 - **test:** Replaced the suggestion unit/benchmark suites with `tests/completion.test.ts` covering absolute/relative/`~` completion, spaces, symlink canonicalization, and ambiguous-basename removal.
 
+### Session-scoped lifecycle & native skill discovery (#5)
+
+- **breaking (behavior):** Runtime-added directories are no longer restored on `startup`, `/new`, `/resume`, or `/fork` — they live in the current session only, matching the Claude Code `/add-dir` baseline. They still survive an in-process `/reload`.
+- **breaking (behavior):** Removed the `/tmp/pi-add-dir-<hash>.json` temp-file state entirely, along with `cwdHash`, the temp read/write/remove helpers, `currentCwd`, the `crypto`/`os` imports, and the `session_shutdown` cleanup.
+- State reconstruction now keys off `session_start.reason`: only `"reload"` rebuilds from session entries. `startup`/`new`/`resume`/`fork` start empty.
+- Reconstruction scans `sessionManager.getEntries()` (session-wide, latest `add-dir:state` wins), not just the active branch.
+- Removed the `session_tree` reconstruction: Pi does not emit `resources_discover` after tree navigation, so branch-local state would desync the widget/context from active `/skill:name` commands. The directory set is session-wide.
+- `resources_discover` now returns **skill-root directories** (`<dir>/.pi/skills`, `<dir>/.agents/skills`, `<dir>/.claude/skills`) instead of enumerating `SKILL.md` children. Pi's native recursive loader handles symlinks, frontmatter validation, root markdown skills, diagnostics, and collisions.
+- `/remove-dir` now reloads **unconditionally** on success (a stale filesystem check could otherwise leave deleted skills registered); `/add-dir` reloads when the added dir has any supported skill root. Both treat `ctx.reload()` as terminal.
+- `ctx.cwd` is never changed.
+- Tests updated: removed temp-state and skill-enumeration specs; added specs for skill-root detection, `collectSkillRoots`, session-wide reload-state selection, and a guard that no temp file is created.
+
 Public commands are now `/add-dir`, `/remove-dir`, and `/dirs`.
 
 ## 2.0.0

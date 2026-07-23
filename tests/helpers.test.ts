@@ -2,12 +2,15 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import * as crypto from "node:crypto";
 
 // ---------------------------------------------------------------------------
 // Re-implement helpers here for unit testing (they're not exported from the
-// extension). This also serves as a spec for expected behavior.
+// extension). This also serves as a spec for the expected behavior after the
+// session-scoped lifecycle refactor (issue #5): no temp-file state, skill
+// discovery delegated to pi's native recursive loader via skill-root dirs.
 // ---------------------------------------------------------------------------
+
+const SKILL_DIRS = [".pi/skills", ".agents/skills", ".claude/skills"];
 
 function resolveDir(input: string, cwd: string): string {
   const resolved = path.isAbsolute(input) ? input : path.resolve(cwd, input);
@@ -34,42 +37,18 @@ function readFileSafe(filePath: string): string | null {
   }
 }
 
-function cwdHash(cwd: string): string {
-  return crypto.createHash("sha256").update(cwd).digest("hex").slice(0, 12);
-}
-
-function getTempStatePath(cwd: string): string {
-  return path.join(os.tmpdir(), `pi-add-dir-${cwdHash(cwd)}.json`);
-}
-
 interface AddedDir {
   absolutePath: string;
   label: string;
   addedAt: number;
 }
 
-function writeTempState(cwd: string, dirs: AddedDir[]): void {
-  fs.writeFileSync(getTempStatePath(cwd), JSON.stringify({ dirs }), "utf-8");
-}
-
-function readTempState(cwd: string): AddedDir[] {
-  try {
-    const content = fs.readFileSync(getTempStatePath(cwd), "utf-8");
-    const data = JSON.parse(content) as { dirs?: AddedDir[] };
-    return data.dirs ?? [];
-  } catch {
-    return [];
-  }
-}
-
-const SKILL_DIRS = [".pi/skills", ".agents/skills", ".claude/skills"];
-
 interface DirContext {
   dir: string;
   agentsMd: string | null;
   claudeMd: string | null;
-  skills: Map<string, string>;
-  skillPaths: Map<string, string>;
+  /** Whether any supported skill-root directory exists (discovery delegated to pi) */
+  hasSkillRoot: boolean;
 }
 
 function scanDirContext(dir: string): DirContext {
@@ -77,8 +56,7 @@ function scanDirContext(dir: string): DirContext {
     dir,
     agentsMd: null,
     claudeMd: null,
-    skillPaths: new Map(),
-    skills: new Map(),
+    hasSkillRoot: false,
   };
 
   ctx.agentsMd = readFileSafe(path.join(dir, "AGENTS.md"));
@@ -90,26 +68,45 @@ function scanDirContext(dir: string): DirContext {
   const piClaude = readFileSafe(path.join(dir, ".pi", "CLAUDE.md"));
   if (piClaude) ctx.claudeMd = (ctx.claudeMd ?? "") + "\n\n" + piClaude;
 
-  for (const skillDir of SKILL_DIRS) {
-    const fullSkillDir = path.join(dir, skillDir);
-    if (!dirExists(fullSkillDir)) continue;
-    try {
-      const entries = fs.readdirSync(fullSkillDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const skillMdPath = path.join(fullSkillDir, entry.name, "SKILL.md");
-        const skillMd = readFileSafe(skillMdPath);
-        if (skillMd) {
-          ctx.skillPaths.set(entry.name, skillMdPath);
-          ctx.skills.set(entry.name, skillMd);
-        }
-      }
-    } catch {
-      // skip
-    }
-  }
+  // Skill roots — presence only. pi's native loader handles the rest.
+  ctx.hasSkillRoot = SKILL_DIRS.some(skillDir => dirExists(path.join(dir, skillDir)));
 
   return ctx;
+}
+
+/**
+ * Collect existing skill-root directories from a list of added directories.
+ * Returned via resources_discover so pi's native recursive loader discovers
+ * skills (including nested, symlinked, and root markdown skills).
+ */
+function collectSkillRoots(dirs: AddedDir[]): string[] {
+  const skillRoots: string[] = [];
+  for (const dir of dirs) {
+    for (const skillDir of SKILL_DIRS) {
+      const fullSkillDir = path.join(dir.absolutePath, skillDir);
+      if (dirExists(fullSkillDir)) {
+        skillRoots.push(fullSkillDir);
+      }
+    }
+  }
+  return skillRoots;
+}
+
+/**
+ * Mirror of reconstructState's reload branch: scan ALL session entries (not
+ * just the active branch) and take the latest add-dir:state. The directory set
+ * is session-wide, shared across branches.
+ */
+type FakeEntry = { type: "custom"; customType: string; data?: { dirs?: AddedDir[] } };
+
+function selectReloadDirs(entries: FakeEntry[]): AddedDir[] {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry.type === "custom" && entry.customType === "add-dir:state") {
+      return entry.data?.dirs ?? [];
+    }
+  }
+  return [];
 }
 
 // ---------------------------------------------------------------------------
@@ -126,6 +123,14 @@ function writeFile(base: string, relPath: string, content: string): void {
   const full = path.join(base, relPath);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, content, "utf-8");
+}
+
+function listTempStateFiles(): string[] {
+  try {
+    return fs.readdirSync(os.tmpdir()).filter(f => f.startsWith("pi-add-dir-") && f.endsWith(".json"));
+  } catch {
+    return [];
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -192,40 +197,6 @@ describe("readFileSafe", () => {
   });
 });
 
-describe("temp state", () => {
-  const testCwd = `/tmp/pi-add-dir-test-${Date.now()}`;
-
-  afterEach(() => {
-    try {
-      fs.unlinkSync(getTempStatePath(testCwd));
-    } catch {
-      // ignore
-    }
-  });
-
-  it("round-trips directory state", () => {
-    const dirs: AddedDir[] = [
-      { absolutePath: "/a", label: "a", addedAt: 1 },
-      { absolutePath: "/b", label: "b", addedAt: 2 },
-    ];
-    writeTempState(testCwd, dirs);
-    const result = readTempState(testCwd);
-    expect(result).toEqual(dirs);
-  });
-
-  it("returns empty array when no state file exists", () => {
-    expect(readTempState("/nonexistent-cwd-" + Date.now())).toEqual([]);
-  });
-
-  it("generates deterministic hash for same cwd", () => {
-    expect(cwdHash("/my/project")).toBe(cwdHash("/my/project"));
-  });
-
-  it("generates different hash for different cwd", () => {
-    expect(cwdHash("/a")).not.toBe(cwdHash("/b"));
-  });
-});
-
 describe("scanDirContext", () => {
   beforeEach(() => {
     tmpDir = makeTmpDir();
@@ -238,7 +209,7 @@ describe("scanDirContext", () => {
     const ctx = scanDirContext(tmpDir);
     expect(ctx.agentsMd).toBeNull();
     expect(ctx.claudeMd).toBeNull();
-    expect(ctx.skills.size).toBe(0);
+    expect(ctx.hasSkillRoot).toBe(false);
   });
 
   it("finds root AGENTS.md", () => {
@@ -267,30 +238,34 @@ describe("scanDirContext", () => {
     expect(ctx.agentsMd).toContain("pi-only");
   });
 
-  it("discovers skills in .pi/skills/", () => {
-    writeFile(tmpDir, ".pi/skills/my-skill/SKILL.md", "# My Skill");
+  it("reports a skill root for .pi/skills/", () => {
+    // A bare skill-root directory (even with no SKILL.md) is enough — pi's
+    // native loader does the actual discovery.
+    fs.mkdirSync(path.join(tmpDir, ".pi/skills"), { recursive: true });
     const ctx = scanDirContext(tmpDir);
-    expect(ctx.skills.size).toBe(1);
-    expect(ctx.skills.get("my-skill")).toBe("# My Skill");
-    expect(ctx.skillPaths.get("my-skill")).toContain("SKILL.md");
+    expect(ctx.hasSkillRoot).toBe(true);
   });
 
-  it("discovers skills in .agents/skills/", () => {
-    writeFile(tmpDir, ".agents/skills/another/SKILL.md", "# Another");
-    const ctx = scanDirContext(tmpDir);
-    expect(ctx.skills.get("another")).toBe("# Another");
+  it("reports a skill root for .agents/skills/", () => {
+    fs.mkdirSync(path.join(tmpDir, ".agents/skills"), { recursive: true });
+    expect(scanDirContext(tmpDir).hasSkillRoot).toBe(true);
   });
 
-  it("discovers skills in .claude/skills/", () => {
-    writeFile(tmpDir, ".claude/skills/claude-skill/SKILL.md", "# Claude Skill");
-    const ctx = scanDirContext(tmpDir);
-    expect(ctx.skills.get("claude-skill")).toBe("# Claude Skill");
+  it("reports a skill root for .claude/skills/", () => {
+    fs.mkdirSync(path.join(tmpDir, ".claude/skills"), { recursive: true });
+    expect(scanDirContext(tmpDir).hasSkillRoot).toBe(true);
   });
 
-  it("ignores skill dirs without SKILL.md", () => {
-    fs.mkdirSync(path.join(tmpDir, ".pi/skills/empty-skill"), { recursive: true });
-    const ctx = scanDirContext(tmpDir);
-    expect(ctx.skills.size).toBe(0);
+  it("does not report a skill root when none of the dirs exist", () => {
+    writeFile(tmpDir, "AGENTS.md", "# Rules");
+    expect(scanDirContext(tmpDir).hasSkillRoot).toBe(false);
+  });
+
+  it("detects nested skills under a skill root (root presence is the signal)", () => {
+    // Even nested/categorized skills are covered: we return the skill-root dir
+    // and pi recurses. We only check the root exists.
+    writeFile(tmpDir, ".pi/skills/category/my-skill/SKILL.md", "# Nested");
+    expect(scanDirContext(tmpDir).hasSkillRoot).toBe(true);
   });
 
   it("handles complex project with everything", () => {
@@ -304,6 +279,113 @@ describe("scanDirContext", () => {
     expect(ctx.agentsMd).toContain("Root agents");
     expect(ctx.agentsMd).toContain("Pi agents");
     expect(ctx.claudeMd).toBe("# Claude");
-    expect(ctx.skills.size).toBe(2);
+    expect(ctx.hasSkillRoot).toBe(true);
+  });
+});
+
+describe("collectSkillRoots", () => {
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+  });
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function dir(abs: string, label: string): AddedDir {
+    return { absolutePath: abs, label, addedAt: 1 };
+  }
+
+  it("returns empty for directories without skill roots", () => {
+    writeFile(tmpDir, "project-a/AGENTS.md", "# A");
+    const a = path.join(tmpDir, "project-a");
+    expect(collectSkillRoots([dir(a, "a")])).toEqual([]);
+  });
+
+  it("returns existing skill-root directories, not individual SKILL.md paths", () => {
+    writeFile(tmpDir, "project/.pi/skills/alpha/SKILL.md", "# Alpha");
+    writeFile(tmpDir, "project/.agents/skills/beta/SKILL.md", "# Beta");
+    const project = path.join(tmpDir, "project");
+    const roots = collectSkillRoots([dir(project, "project")]);
+
+    // Roots are directories — pi recurses into them. No SKILL.md in the output.
+    expect(roots).toContain(path.join(project, ".pi/skills"));
+    expect(roots).toContain(path.join(project, ".agents/skills"));
+    expect(roots.every(r => !r.endsWith("SKILL.md"))).toBe(true);
+  });
+
+  it("deduplicates across the three supported roots per dir", () => {
+    fs.mkdirSync(path.join(tmpDir, "p/.pi/skills"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "p/.agents/skills"), { recursive: true });
+    fs.mkdirSync(path.join(tmpDir, "p/.claude/skills"), { recursive: true });
+    const p = path.join(tmpDir, "p");
+    const roots = collectSkillRoots([dir(p, "p")]);
+    expect(roots).toHaveLength(3);
+  });
+
+  it("skips missing skill roots but keeps existing ones across multiple dirs", () => {
+    fs.mkdirSync(path.join(tmpDir, "a/.pi/skills"), { recursive: true });
+    // 'b' has no skill root
+    const a = path.join(tmpDir, "a");
+    const b = path.join(tmpDir, "b");
+    fs.mkdirSync(b, { recursive: true });
+    const roots = collectSkillRoots([dir(a, "a"), dir(b, "b")]);
+    expect(roots).toEqual([path.join(a, ".pi/skills")]);
+  });
+});
+
+describe("reload state selection (session-wide)", () => {
+  function state(dirs: AddedDir[]): FakeEntry {
+    return { type: "custom", customType: "add-dir:state", data: { dirs } };
+  }
+  function other(): FakeEntry {
+    return { type: "custom", customType: "some-other-extension", data: {} };
+  }
+  const d1: AddedDir = { absolutePath: "/a", label: "a", addedAt: 1 };
+  const d2: AddedDir = { absolutePath: "/b", label: "b", addedAt: 2 };
+
+  it("returns empty when no add-dir:state entry exists", () => {
+    expect(selectReloadDirs([other()])).toEqual([]);
+    expect(selectReloadDirs([])).toEqual([]);
+  });
+
+  it("takes the latest add-dir:state, ignoring the active branch", () => {
+    // getEntries() returns the whole session; the latest state wins even if an
+    // older state sits later on the active leaf path.
+    const entries: FakeEntry[] = [state([d1]), other(), state([d2])];
+    expect(selectReloadDirs(entries)).toEqual([d2]);
+  });
+
+  it("reflects removal: a later state with fewer dirs supersedes an earlier one", () => {
+    const entries: FakeEntry[] = [state([d1, d2]), state([d1])];
+    expect(selectReloadDirs(entries)).toEqual([d1]);
+  });
+
+  it("reflects full removal: latest state is empty", () => {
+    const entries: FakeEntry[] = [state([d1, d2]), state([])];
+    expect(selectReloadDirs(entries)).toEqual([]);
+  });
+});
+
+describe("no temp-file state", () => {
+  // After the lifecycle refactor there is no /tmp/pi-add-dir-<hash>.json.
+  // Helpers must not write any such file while scanning.
+  beforeEach(() => {
+    tmpDir = makeTmpDir();
+  });
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("creates no pi-add-dir-*.json in the os tmpdir while scanning", () => {
+    writeFile(tmpDir, ".pi/skills/x/SKILL.md", "# X");
+    writeFile(tmpDir, "AGENTS.md", "# rules");
+
+    const before = listTempStateFiles();
+    scanDirContext(tmpDir);
+    collectSkillRoots([{ absolutePath: tmpDir, label: "t", addedAt: 1 }]);
+    selectReloadDirs([{ type: "custom", customType: "add-dir:state", data: { dirs: [] } }]);
+    const after = listTempStateFiles();
+
+    expect(after).toEqual(before);
   });
 });
