@@ -129,34 +129,20 @@
   <text x="82" y="603" class="yellow">CLAUDE.md</text>
 
   <!-- ═══════════════════════════════════════════════════════════════ -->
-  <!-- Scene 4: /suggest-dirs with ecosystem diversity                -->
+  <!-- Scene 4: /add-dir Tab-completes the typed filesystem path      -->
   <!-- ═══════════════════════════════════════════════════════════════ -->
-  <text x="14" y="637" class="section">▎ 16 ecosystems supported</text>
+  <text x="14" y="637" class="section">▎ Tab completes the path you type</text>
 
   <text x="14" y="659" class="accent bold">❯</text>
-  <text x="28" y="659" class="cyan">/suggest-dirs</text>
+  <text x="28" y="659" class="cyan">/add-dir ../sh</text>
 
   <text x="14" y="681" class="text">  📂 </text>
-  <text x="48" y="681" class="accent">packages/ui</text>
-  <text x="152" y="681" class="dim">(</text>
-  <text x="160" y="681" class="green">90%</text>
-  <text x="188" y="681" class="dim">)</text>
-  <text x="200" y="681" class="yellow">workspace member</text>
-  <text x="338" y="681" class="dim">, </text>
-  <text x="346" y="681" class="yellow">has AGENTS.md</text>
-  <text x="465" y="681" class="dim">, </text>
-  <text x="473" y="681" class="yellow">has skills</text>
+  <text x="48" y="681" class="accent">shared-library</text>
+  <text x="200" y="681" class="dim">/Users/me/shared-library</text>
 
   <text x="14" y="701" class="text">  📂 </text>
-  <text x="48" y="701" class="accent">../auth-svc</text>
-  <text x="145" y="701" class="dim">(</text>
-  <text x="153" y="701" class="green">60%</text>
-  <text x="181" y="701" class="dim">)</text>
-  <text x="200" y="701" class="yellow">Gemfile path dep</text>
-  <text x="338" y="701" class="dim">, </text>
-  <text x="346" y="701" class="yellow">Docker Compose</text>
-  <text x="465" y="701" class="dim">, </text>
-  <text x="473" y="701" class="yellow">TS project ref</text>
+  <text x="48" y="701" class="accent">shop-backend</text>
+  <text x="200" y="701" class="dim">/Users/me/shop-backend</text>
 
   <!-- Cursor -->
   <text x="14" y="733" class="accent bold">❯</text>

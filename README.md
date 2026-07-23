@@ -38,10 +38,9 @@ Then `/reload` in pi.
 
 | Command | Description |
 |---------|-------------|
-| `/add-dir <path>` | Add an external directory to this session |
-| `/add-dir` | Interactive mode — shows smart suggestions based on project structure |
-| `/suggest-dirs` | Show all directory suggestions with relevance scores |
-| `/remove-dir [path]` | Remove a directory (interactive picker if no path, tab-completion supported) |
+| `/add-dir <path>` | Add an external directory to this session (path-prefix completion) |
+| `/add-dir` | Prompt for a directory path |
+| `/remove-dir [path]` | Remove a directory (interactive picker if no path, path/label completion) |
 | `/dirs` | List all added directories with their detected context |
 
 ### Examples
@@ -54,27 +53,17 @@ Then `/reload` in pi.
 /remove-dir /Users/me/other-project
 ```
 
-### Smart Suggestions
+### Path completion
 
-When you run `/add-dir` without arguments, the extension analyzes your project structure and suggests relevant directories:
+Type a path after `/add-dir` and press `Tab` to complete it from the filesystem, just like Claude Code:
 
-- **Workspace members** — npm, pnpm, Cargo, Go, Python (uv), and monorepo packages
-- **Local dependencies** — `file:`/`link:`/`portal:` in package.json, `path:` in Gemfile/Cargo.toml
-- **Git submodules** — paths from `.gitmodules`
-- **Sibling projects** — related projects alongside your cwd
-- **TypeScript project references** — `references` in `tsconfig.json`
-- **Docker Compose services** — `build.context` paths
-- **Gradle project modules** — `include()` in `settings.gradle(.kts)`
-- **Maven multi-module** — `<modules>` in `pom.xml`
-- **uv Python workspaces** — `[tool.uv.workspace]` members in `pyproject.toml`
-- **.NET solutions** — project references in `.sln` files
-- **PHP Composer** — `path` repository references in `composer.json`
-- **Flutter/Dart** — `path:` dependencies in `pubspec.yaml`
-- **Swift PM** — `.package(path:)` local dependencies in `Package.swift`
-- **Elixir** — `{:dep, path: "..."}` in `mix.exs`
-- **Context-rich directories** — prioritizes dirs with `AGENTS.md`, `CLAUDE.md`, or skills
+- Absolute paths — `/add-dir /Users/me/other-project`
+- Relative paths (resolved against your cwd) — `/add-dir ../shared-library`
+- Home directory — `~` expands, so `/add-dir ~/Desktop/design-system` works
+- Directories only — files and nonexistent paths are rejected
+- Symlinks are canonicalized to their real target
 
-Directories with context files get higher relevance scores, making the most useful suggestions appear first.
+Directory names with spaces are handled correctly. When you run `/add-dir` with no argument, you're prompted for a path — no project scanning runs.
 
 ### Widget
 
